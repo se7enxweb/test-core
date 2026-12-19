@@ -26,6 +26,10 @@ framework:
         enabled: true
     http_client:
         enabled: true
+    type_info:
+        enabled: true
+    json_streamer:
+        enabled: true
     csrf_protection:
         enabled: true
     session:
