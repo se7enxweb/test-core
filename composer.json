@@ -10,11 +10,10 @@
         "doctrine/dbal": "^3.7.0",
         "league/flysystem-memory": "^2.0.6 || ^3.0",
         "se7enxweb/jms-translation-bundle": "^2.6.2.1",
-        "se7enxweb/synergy": "~7.4.28"
+        "se7enxweb/synergy": "~7.4.29"
     },
     "require-dev": {
         "knplabs/knp-menu": "^3.3",
-        "monolog/monolog": "^3.0",
         "phpstan/phpstan": "^2.0",
         "phpstan/phpstan-phpunit": "^2.0",
         "phpunit/phpunit": "^9",
