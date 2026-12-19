@@ -30,6 +30,8 @@ framework:
         enabled: true
     json_streamer:
         enabled: true
+    notifier:
+        enabled: true
     csrf_protection:
         enabled: true
     session:
