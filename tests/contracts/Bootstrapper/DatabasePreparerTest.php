@@ -36,7 +36,7 @@ final class DatabasePreparerTest extends TestCase
         $container->set('database_connection', $connection);
 
         // the kernel has no doctrine:database:* commands, so running one of them would fail
-        $kernel = $this->createStub(KernelInterface::class);
+        $kernel = $this->createMock(KernelInterface::class);
         $kernel->method('getContainer')->willReturn($container);
 
         (new DatabasePreparer())->prepareDatabase($kernel, false);
