@@ -33,6 +33,29 @@ final class DatabasePreparer implements DatabasePreparerInterface
         $application->setAutoExit(false);
         $application->setCatchExceptions(false);
 
+        // $_ENV takes precedence to match doctrine.php's own source of truth for this value.
+        $databaseUrl = $_ENV['DATABASE_URL'] ?? getenv('DATABASE_URL');
+        if (is_string($databaseUrl) && str_starts_with($databaseUrl, 'oci8')) {
+            $this->emptyOracleUser($kernel);
+        } else {
+            $this->recreateDatabase($kernel, $application, is_string($databaseUrl) && str_starts_with($databaseUrl, 'sqlite'));
+        }
+
+        if ($runSchemaUpdate) {
+            $this->consoleCommandRunner->run($application, [
+                'command' => 'doctrine:schema:update',
+                '--em' => 'ibexa_default',
+                '--force' => true,
+                '--quiet' => true,
+            ]);
+        }
+    }
+
+    private function recreateDatabase(
+        KernelInterface $kernel,
+        Application $application,
+        bool $isSqlite
+    ): void {
         // In-memory SQLite (e.g. "sqlite://:memory:") is deliberately unsupported: it can't
         // participate in the per-test DAMA transaction/rollback most consumers rely on, and its
         // connection params carry neither a "path" nor a "dbname" doctrine:database:drop could act
@@ -48,9 +71,6 @@ final class DatabasePreparer implements DatabasePreparerInterface
         // unneeded there anyway: SqliteSchemaManager::dropDatabase() already no-ops safely for a
         // file that doesn't exist. Every other supported platform still needs it, to avoid an error
         // dropping a database that was never created (e.g. this bootstrap's very first run).
-        // $_ENV takes precedence to match doctrine.php's own source of truth for this value.
-        $databaseUrl = $_ENV['DATABASE_URL'] ?? getenv('DATABASE_URL');
-        $isSqlite = is_string($databaseUrl) && str_starts_with($databaseUrl, 'sqlite');
         if (!$isSqlite) {
             $dropDatabaseArgs['--if-exists'] = '1';
         }
@@ -65,15 +85,29 @@ final class DatabasePreparer implements DatabasePreparerInterface
             'command' => 'doctrine:database:create',
             '--quiet' => true,
         ]);
+    }
 
-        if ($runSchemaUpdate) {
-            $this->consoleCommandRunner->run($application, [
-                'command' => 'doctrine:schema:update',
-                '--em' => 'ibexa_default',
-                '--force' => true,
-                '--quiet' => true,
-            ]);
+    /**
+     * What other databases call a database is a user on Oracle. Only an administrator can create one,
+     * so the tests keep the user and drop its tables. Their indexes, identities and triggers go with them.
+     */
+    private function emptyOracleUser(KernelInterface $kernel): void
+    {
+        $kernel->boot();
+        $connection = $kernel->getContainer()->get('database_connection');
+        if (!$connection instanceof Connection) {
+            throw new RuntimeException('The test kernel has no "database_connection" to empty the Oracle user with.');
         }
+
+        $connection->executeStatement(
+            <<<'SQL'
+                BEGIN
+                    FOR t IN (SELECT table_name FROM user_tables WHERE nested = 'NO' AND secondary = 'N') LOOP
+                        EXECUTE IMMEDIATE 'DROP TABLE "' || t.table_name || '" CASCADE CONSTRAINTS PURGE';
+                    END LOOP;
+                END;
+                SQL
+        );
     }
 
     /**
