@@ -106,10 +106,44 @@ abstract class AbstractSchemaAlignmentTestCase extends IbexaKernelTestCase
             }
         }
 
+        self::acceptNumbersThatAreNotMandatory($database, $declared, $platform);
         self::normalize($database, $platform);
         self::normalize($declared, $platform);
 
         return (new Comparator())->compare($database, $declared)->toSql($platform);
+    }
+
+    /**
+     * On SQLite the installers let the numbered column of a key with several columns be NULL, against the declared
+     * schema: Exponential up to 6.0.14 shares the database, inserts a row without its id and numbers it right after that.
+     * SQLite numbers rows itself only if the id is the whole key, so a mandatory id would make these inserts fail.
+     */
+    private static function acceptNumbersThatAreNotMandatory(
+        Schema $database,
+        Schema $declared,
+        AbstractPlatform $platform
+    ): void {
+        if (!$platform instanceof SqlitePlatform) {
+            return;
+        }
+
+        foreach ($declared->getTables() as $table) {
+            $primaryKey = $table->hasPrimaryKey() ? $table->getPrimaryKey() : null;
+            if (
+                $primaryKey === null
+                || count($primaryKey->getColumns()) < 2
+                || !$database->hasTable($table->getName())
+            ) {
+                continue;
+            }
+
+            $databaseTable = $database->getTable($table->getName());
+            foreach ($table->getColumns() as $column) {
+                if ($column->getAutoincrement() && $databaseTable->hasColumn($column->getName())) {
+                    $column->setNotnull($databaseTable->getColumn($column->getName())->getNotnull());
+                }
+            }
+        }
     }
 
     private static function normalize(
