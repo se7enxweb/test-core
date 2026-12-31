@@ -12,7 +12,9 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\AbstractPlatform;
 use Doctrine\DBAL\Platforms\MariaDBPlatform;
+use Doctrine\DBAL\Platforms\OraclePlatform;
 use Doctrine\DBAL\Platforms\SqlitePlatform;
+use Doctrine\DBAL\Platforms\SQLServerPlatform;
 use Doctrine\DBAL\Schema\Column;
 use Doctrine\DBAL\Schema\Comparator;
 use Doctrine\DBAL\Schema\Index;
@@ -62,6 +64,7 @@ abstract class AbstractSchemaAlignmentTestCase extends IbexaKernelTestCase
         $statements = self::compareSchemas(
             $connection->getSchemaManager()->createSchema(),
             $this->getSchemaBuilder()->buildSchema(),
+            self::getComparator($connection),
             $connection->getDatabasePlatform()
         );
 
@@ -99,6 +102,7 @@ abstract class AbstractSchemaAlignmentTestCase extends IbexaKernelTestCase
     private static function compareSchemas(
         Schema $database,
         Schema $declared,
+        Comparator $comparator,
         AbstractPlatform $platform
     ): array {
         $database = clone $database;
@@ -112,7 +116,20 @@ abstract class AbstractSchemaAlignmentTestCase extends IbexaKernelTestCase
         self::normalize($database, $platform);
         self::normalize($declared, $platform);
 
-        return (new Comparator())->compare($database, $declared)->toSql($platform);
+        return $comparator->compareSchemas($database, $declared)->toSql($platform);
+    }
+
+    /**
+     * Oracle and SQL Server cannot store everything a schema declares, such as ON UPDATE CASCADE or
+     * an unsigned number. Only the comparator of their driver knows what they leave out.
+     */
+    private static function getComparator(Connection $connection): Comparator
+    {
+        $platform = $connection->getDatabasePlatform();
+
+        return $platform instanceof OraclePlatform || $platform instanceof SQLServerPlatform
+            ? $connection->createSchemaManager()->createComparator()
+            : new Comparator();
     }
 
     private static function normalize(
