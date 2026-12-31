@@ -12,12 +12,16 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Platforms\AbstractPlatform;
 use Doctrine\DBAL\Platforms\MariaDb1027Platform;
 use Doctrine\DBAL\Platforms\MySQL80Platform;
+use Doctrine\DBAL\Platforms\OraclePlatform;
 use Doctrine\DBAL\Platforms\PostgreSQL100Platform;
 use Doctrine\DBAL\Platforms\SqlitePlatform;
+use Doctrine\DBAL\Platforms\SQLServerPlatform;
 use Doctrine\DBAL\Schema\AbstractSchemaManager;
 use Doctrine\DBAL\Schema\Column;
+use Doctrine\DBAL\Schema\Comparator;
 use Doctrine\DBAL\Schema\Schema;
 use Doctrine\DBAL\Schema\Table;
+use Doctrine\DBAL\Schema\TableDiff;
 use Doctrine\DBAL\Types\Type;
 use Doctrine\DBAL\Types\Types;
 use Ibexa\Contracts\DoctrineSchema\Builder\SchemaBuilderInterface;
@@ -128,6 +132,40 @@ final class AbstractSchemaAlignmentTestCaseTest extends TestCase
     }
 
     /**
+     * @dataProvider providePlatformsWithAComparatorOfTheirOwn
+     */
+    public function testLeavesOutWhatTheComparatorOfTheDriverLeavesOut(AbstractPlatform $platform): void
+    {
+        $declared = self::importSchema();
+        $declared->getTable('alignment_long_string')->addIndex(['title'], 'left_out_by_the_driver');
+
+        self::assertSame([], $this->getReportedStatements(self::importSchema(), $declared, $platform));
+    }
+
+    /**
+     * @dataProvider providePlatformsWithAComparatorOfTheirOwn
+     */
+    public function testReportsWhatTheComparatorOfTheDriverReports(AbstractPlatform $platform): void
+    {
+        $declared = self::importSchema();
+        $declared->getTable('alignment_long_string')->addIndex(['title'], 'alignment_long_string_title');
+
+        self::assertSame(
+            ['CREATE INDEX alignment_long_string_title ON alignment_long_string (title)'],
+            $this->getReportedStatements(self::importSchema(), $declared, $platform)
+        );
+    }
+
+    /**
+     * @return iterable<string, array{AbstractPlatform}>
+     */
+    public static function providePlatformsWithAComparatorOfTheirOwn(): iterable
+    {
+        yield 'Oracle' => [new OraclePlatform()];
+        yield 'SQL Server' => [new SQLServerPlatform()];
+    }
+
+    /**
      * Each database schema is the declared one as that platform reads it back.
      *
      * @return iterable<string, array{AbstractPlatform, Schema}>
@@ -175,15 +213,37 @@ final class AbstractSchemaAlignmentTestCaseTest extends TestCase
     ): array {
         $schemaManager = self::createStub(AbstractSchemaManager::class);
         $schemaManager->method('createSchema')->willReturn($database);
+        $schemaManager->method('createComparator')->willReturn(self::createDriverComparator($platform));
 
         $connection = self::createStub(Connection::class);
         $connection->method('getSchemaManager')->willReturn($schemaManager);
+        $connection->method('createSchemaManager')->willReturn($schemaManager);
         $connection->method('getDatabasePlatform')->willReturn($platform);
 
         $schemaBuilder = self::createStub(SchemaBuilderInterface::class);
         $schemaBuilder->method('buildSchema')->willReturn($declared);
 
         return (new SchemaAlignmentTestCaseStub($connection, $schemaBuilder))->getReportedStatements();
+    }
+
+    /**
+     * A comparator that leaves out one index, as the one of a driver leaves out what its database cannot store.
+     */
+    private static function createDriverComparator(AbstractPlatform $platform): Comparator
+    {
+        return new class($platform) extends Comparator {
+            public function compareTables(
+                Table $fromTable,
+                Table $toTable
+            ): TableDiff {
+                $toTable = clone $toTable;
+                if ($toTable->hasIndex('left_out_by_the_driver')) {
+                    $toTable->dropIndex('left_out_by_the_driver');
+                }
+
+                return parent::compareTables($fromTable, $toTable);
+            }
+        };
     }
 
     /**
